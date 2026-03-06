@@ -1,0 +1,30 @@
+# Environments
+venv/
+env/
+.env
+
+# Python Cache
+__pycache__/
+*.pyc
+
+# IDEs
+.vscode/
+.idea/
+
+# Large Datasets & Models
+models/*.pth
+models/*.pt
+vector_store/*.index
+vector_store/*.pkl
+data/*.csv
+data/*.json
+data/beans/
+data/kcc_dataset/
+data/sinhala_dataset/
+embeddings/
+
+# Output Audio
+audio.wav
+
+# Streamlit
+.streamlit/
