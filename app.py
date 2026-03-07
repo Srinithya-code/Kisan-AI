@@ -336,23 +336,21 @@ if st.session_state.current_mode == "QA":
         if audio_data and "bytes" in audio_data:
             is_audio = True
 
-        # Process audio to populate the input box (do not auto-submit)
-        if is_audio:
-            with st.spinner(ui["msg_transcribing"]):
-                transcription = transcribe_audio(("audio.wav", audio_data["bytes"]))
-                if not transcription.lower().startswith("error"):
-                    # Translate the transcription to the target language immediately if needed
-                    target_lang = st.session_state.target_language
-                    if target_lang.lower() != "english":
-                        transcription = translate_text(transcription, target_lang)
-                        
-                    # Push it to the session state so it renders in the text box next re-run
-                    st.session_state.pasted_audio_text = transcription
-                else:
-                    st.error(transcription)
-            st.rerun()
+        # If audio is recorded, auto-submit. If button is clicked, submit text.
+        if is_audio or submit_btn:
+            if is_audio:
+                with st.spinner(ui["msg_transcribing"]):
+                    transcription = transcribe_audio(("audio.wav", audio_data["bytes"]))
+                    if not transcription.lower().startswith("error"):
+                        # Translate the transcription to the target language immediately if needed
+                        target_lang = st.session_state.target_language
+                        if target_lang.lower() != "english":
+                            transcription = translate_text(transcription, target_lang)
+                        final_question = transcription
+                    else:
+                        st.error(transcription)
+                        final_question = ""
 
-        if submit_btn:
             if final_question:
                 with st.spinner(ui["msg_thinking"]):
                     # Initialize default values to avoid NameErrors if FAISS fails
