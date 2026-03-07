@@ -19,24 +19,21 @@ CLASSES_PATH = os.path.join(MODELS_DIR, "disease_classes.json")
 # Treatment dictionary mapping class names to agricultural solutions
 TREATMENTS = {
     "angular_leaf_spot": (
-        "**Angular Leaf Spot**\n\n"
-        "**Solution:**\n"
+        "Solution:\n"
         "- Apply copper-based fungicides (e.g., Copper Hydroxide).\n"
         "- Practice crop rotation (avoid beans in the same field for 2-3 years).\n"
         "- Ensure seeds are certified disease-free.\n"
         "- Avoid working in fields when leaves are wet to prevent spreading."
     ),
     "bean_rust": (
-        "**Bean Rust**\n\n"
-        "**Solution:**\n"
+        "Solution:\n"
         "- Apply fungicides containing chlorothalonil or tebuconazole at first sign of disease.\n"
         "- Remove and destroy severely infected plant debris.\n"
         "- Ensure adequate plant spacing for good air circulation.\n"
         "- Plant rust-resistant bean varieties in future seasons."
     ),
     "healthy": (
-        "**Healthy Crop**\n\n"
-        "**Observation:**\n"
+        "Observation:\n"
         "- No visible signs of disease detected.\n"
         "- Continue standard watering, fertilisation, and regular scouting."
     )

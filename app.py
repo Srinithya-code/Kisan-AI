@@ -15,7 +15,7 @@ for sub in ("services", "models", "vector_store"):
         sys.path.insert(0, path)
 
 from query_pipeline import retrieve
-from groq_service import generate_ai_answer, transcribe_audio
+from groq_service import generate_ai_answer, transcribe_audio, translate_text
 from disease_inference import predict_disease
 from schemes_data import search_schemes
 from ui_translations import UI_LANG
@@ -311,15 +311,22 @@ if st.session_state.current_mode == "QA":
             st.write("<br>", unsafe_allow_html=True) # Aligns checkbox physically with the selectbox
             st.session_state.enable_ai = st.checkbox(ui["qa_inc_ai"], value=st.session_state.enable_ai)
             
-        # Input row with Mic
-        col_q, col_mic = st.columns([5, 1])
-        with col_q:
-            question = st.text_input("Question", placeholder=ui["qa_placeholder"], label_visibility="collapsed")
-        with col_mic:
-            audio_data = mic_recorder(start_prompt=ui["qa_mic_start"], stop_prompt=ui["qa_mic_stop"], format="wav", use_container_width=True, key="mic_rec")
-        
-        st.write("<br>", unsafe_allow_html=True)
-        submit_btn = st.button(ui["qa_btn"], use_container_width=True, type="primary")
+        # Input row with Mic inside a form for native "Enter to Submit" behavior
+        with st.form("chat_form", clear_on_submit=True):
+            col_q, col_mic = st.columns([5, 1])
+            with col_q:
+                question = st.text_input("Question", placeholder=ui["qa_placeholder"], label_visibility="collapsed")
+            with col_mic:
+                # Note: Streamlit mic recorder doesn't play perfectly inside forms natively if expecting auto-submit. 
+                # But we will handle its separate state.
+                pass
+                
+            st.write("<br>", unsafe_allow_html=True)
+            submit_btn = st.form_submit_button(ui["qa_btn"], use_container_width=True, type="primary")
+
+        # Handle the audio control outside the form so it renders and submits immediately upon stop
+        with st.container():
+             audio_data = mic_recorder(start_prompt=ui["qa_mic_start"], stop_prompt=ui["qa_mic_stop"], format="wav", use_container_width=True, key="mic_rec")
         
         final_question = question.strip()
         is_audio = False
@@ -353,13 +360,24 @@ if st.session_state.current_mode == "QA":
                     
                     # 2. AI Gen if enabled
                     ai_ans = None
+                    ai_audio = None
                     lang = st.session_state.target_language
                     if st.session_state.enable_ai:
-                        ai_ans = generate_ai_answer(final_question, best_matches, force=True, target_language=lang)
+                        ai_ans, ai_audio = generate_ai_answer(final_question, best_matches, force=True, target_language=lang)
                         
                     # 3. Save to history
                     new_id = str(uuid.uuid4())
-                    ans_dict = {"id": new_id, "q": final_question, "kcc": best_match, "other_kcc": other_kcc, "ai": ai_ans, "lang": lang}
+                    
+                    # Store audio_summary too
+                    ans_dict = {
+                        "id": new_id, 
+                        "q": final_question, 
+                        "kcc": best_match, 
+                        "other_kcc": other_kcc, 
+                        "ai": ai_ans, 
+                        "audio_summary": ai_audio,
+                        "lang": lang
+                    }
                     st.session_state.conversations.append(ans_dict)
                     st.session_state.current_chat_id = new_id
                     st.session_state.current_mode = "HISTORY"
@@ -372,6 +390,23 @@ elif st.session_state.current_mode == "HISTORY":
     current_chat = next((c for c in st.session_state.conversations if c["id"] == st.session_state.current_chat_id), None)
     
     if current_chat:
+        lang = st.session_state.target_language
+        if current_chat.get('lang') != lang:
+            with st.spinner(ui["msg_thinking"]):
+                current_chat['q'] = translate_text(current_chat['q'], lang)
+                if current_chat.get('ai'):
+                    current_chat['ai'] = translate_text(current_chat['ai'], lang)
+                if current_chat.get('audio_summary'):
+                    current_chat['audio_summary'] = translate_text(current_chat['audio_summary'], lang)
+                if current_chat.get('kcc'):
+                    current_chat['kcc']['question'] = translate_text(current_chat['kcc']['question'], lang)
+                    current_chat['kcc']['answer'] = translate_text(current_chat['kcc']['answer'], lang)
+                if current_chat.get('other_kcc'):
+                    for r in current_chat['other_kcc']:
+                        r['question'] = translate_text(r['question'], lang)
+                        r['answer'] = translate_text(r['answer'], lang)
+                current_chat['lang'] = lang
+                
         st.markdown(f"<h2 style='color:#1B5E20; font-weight:900;'>💬 {current_chat['q']}</h2>", unsafe_allow_html=True)
         
         # KCC Card
@@ -421,7 +456,10 @@ elif st.session_state.current_mode == "HISTORY":
             with aud_col:
                 with st.spinner(ui["ai_gen_audio"].replace("{lang}", current_chat.get('lang', 'English'))):
                     try:
-                        tts = gTTS(text=current_chat['ai'], lang=target_code, slow=False)
+                        # Use the 1-sentence precise summary to avoid lag
+                        short_text = current_chat.get('audio_summary', current_chat['ai'])
+                        if not short_text: short_text = current_chat['ai']
+                        tts = gTTS(text=short_text, lang=target_code, slow=False)
                         fp = io.BytesIO()
                         tts.write_to_fp(fp)
                         fp.seek(0)
@@ -448,6 +486,12 @@ elif st.session_state.current_mode == "DISEASE":
                 with st.spinner(ui['dis_analyzing']):
                     try:
                         disease_name, solution, confidence = predict_disease(image)
+                        
+                        # Translate if UI language is not English
+                        if st.session_state.target_language.lower() != "english":
+                            solution = translate_text(solution, st.session_state.target_language)
+                            disease_name = translate_text(disease_name, st.session_state.target_language)
+                            
                         st.session_state.d_pred = {"name": disease_name, "sol": solution, "conf": confidence}
                     except FileNotFoundError:
                         st.error(ui["dis_err_model"])

@@ -63,7 +63,33 @@ def build_prompt(question: str, retrieved_results: List[Dict[str, Any]], target_
     if target_language.lower() != "english":
         base_prompt += f"\n\nCRITICAL INSTRUCTION: You MUST translate and provide your final response entirely in {target_language}."
         
+    base_prompt += "\n\nCRITICAL INSTRUCTION: At the very end of your response, you MUST add a new line starting exactly with 'AUDIO_SUMMARY: ' followed by a single, very concise sentence summarizing the answer in the target language."
+        
     return base_prompt
+
+# ─── Translation ──────────────────────────────────────────────────────────────
+
+def translate_text(text: str, target_language: str) -> str:
+    """Translate text to target language via Groq."""
+    if not text or target_language.lower() == "english":
+        return text
+    if not GROQ_API_KEY:
+        return text
+        
+    try:
+        client = _get_client()
+        response = client.chat.completions.create(
+            model=MODEL_NAME,
+            messages=[
+                {"role": "system", "content": f"You are a professional translator. Translate the given text exactly into {target_language}. Provide ONLY the translation with no other text, conversational filler, or markdown formatting."},
+                {"role": "user", "content": text}
+            ],
+            temperature=0.1,
+            max_tokens=1024,
+        )
+        return response.choices[0].message.content.strip()
+    except Exception:
+        return text
 
 # ─── Audio Transcription ──────────────────────────────────────────────────────
 
@@ -93,19 +119,20 @@ def generate_ai_answer(
     retrieved_results: List[Dict[str, Any]],
     force: bool = False,
     target_language: str = "English"
-) -> str:
+) -> tuple[str, str]:
     """
     Generate AI answer using Groq SDK and Llama3.
 
     Smart optimization: skips Groq when FAISS confidence >= 0.85
-    unless force=True is passed.
+    unless force=True is passed. Returns (detailed_answer, audio_summary).
     """
     if not GROQ_API_KEY:
         return (
             "⚠️ **GROQ_API_KEY not configured.**\n\n"
             "Add it to your `.env` file:\n"
             "`GROQ_API_KEY=your_key_here`\n\n"
-            "Get a free key at: [console.groq.com/keys](https://console.groq.com/keys)"
+            "Get a free key at: [console.groq.com/keys](https://console.groq.com/keys)",
+            "API key not configured."
         )
 
     # Smart skip: if match is highly confident, don't ping API
@@ -115,7 +142,8 @@ def generate_ai_answer(
             return (
                 f"ℹ️ *Groq skipped — strong database match found (score: {best_score:.2f}).*\n\n"
                 "The KCC Database Answer above is already highly relevant.\n"
-                "Tick **'Ask Groq anyway'** below to force an AI explanation."
+                "Tick **'Ask Groq anyway'** below to force an AI explanation.",
+                "High confidence database match displayed."
             )
 
     prompt = build_prompt(question, retrieved_results, target_language)
@@ -132,7 +160,18 @@ def generate_ai_answer(
             max_tokens=512,
         )
         answer = response.choices[0].message.content.strip()
-        return answer if answer else "No answer generated. Please try again."
+        if not answer:
+            return "No answer generated. Please try again.", "No answer generated."
+            
+        audio_summary = ""
+        if "AUDIO_SUMMARY:" in answer:
+            parts = answer.split("AUDIO_SUMMARY:")
+            answer = parts[0].strip()
+            audio_summary = parts[1].strip()
+        else:
+            audio_summary = answer.split('.')[0] + '.' if '.' in answer else answer
+            
+        return answer, audio_summary
 
     except Exception as e:
         err = str(e)
@@ -140,16 +179,20 @@ def generate_ai_answer(
             return (
                 "⚠️ **Groq AI quota/rate limit exceeded.**\n\n"
                 "Please wait a moment and try again.\n"
-                "The **KCC Database Answer** above is still reliable."
+                "The **KCC Database Answer** above is still reliable.",
+                "Rate limit exceeded."
             )
         return (
             f"⚠️ **Groq AI unavailable.**\n\n"
             f"`{err}`\n\n"
-            "The KCC Database Answer above is still available."
+            "The KCC Database Answer above is still available.",
+            "AI Service Unavailable."
         )
 
 # ── Self-test ─────────────────────────────────────────────────────────────────
 if __name__ == "__main__":
     test_q = "How to control aphids in mustard crop?"
     test_r = [{"question": test_q, "answer": "Spray neem oil.", "score": 0.72}]
-    print(generate_ai_answer(test_q, test_r, force=True))
+    ans, aud = generate_ai_answer(test_q, test_r, force=True)
+    print("Answer:", ans)
+    print("Audio:", aud)
