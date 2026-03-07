@@ -10,10 +10,13 @@ Requires: GROQ_API_KEY in .env
 
 import os
 from typing import List, Dict, Any
-from dotenv import load_dotenv
-from groq import Groq
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass  # In production (Streamlit Cloud), dotenv is not needed.
 
-load_dotenv()
+from groq import Groq
 
 # ─── Configuration ────────────────────────────────────────────────────────────
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")

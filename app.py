@@ -312,21 +312,22 @@ if st.session_state.current_mode == "QA":
             st.session_state.enable_ai = st.checkbox(ui["qa_inc_ai"], value=st.session_state.enable_ai)
             
         # Input row with Mic inside a form for native "Enter to Submit" behavior
-        with st.form("chat_form", clear_on_submit=True):
-            col_q, col_mic = st.columns([5, 1])
+        with st.form("chat_form", clear_on_submit=True, border=False):
+            
+            # Create a cohesive container instead of a bordered form
+            st.markdown("<div style='background-color:#F5F7F5; padding: 1.5rem; border-radius: 12px; border: 1px solid #E5E7EB;'>", unsafe_allow_html=True)
+            
+            col_q, col_mic = st.columns([4, 1])
             with col_q:
                 question = st.text_input("Question", placeholder=ui["qa_placeholder"], label_visibility="collapsed")
+                st.write("<br>", unsafe_allow_html=True)
+                submit_btn = st.form_submit_button(ui["qa_btn"], use_container_width=True, type="primary")
             with col_mic:
-                # Note: Streamlit mic recorder doesn't play perfectly inside forms natively if expecting auto-submit. 
-                # But we will handle its separate state.
-                pass
-                
-            st.write("<br>", unsafe_allow_html=True)
-            submit_btn = st.form_submit_button(ui["qa_btn"], use_container_width=True, type="primary")
-
-        # Handle the audio control outside the form so it renders and submits immediately upon stop
-        with st.container():
-             audio_data = mic_recorder(start_prompt=ui["qa_mic_start"], stop_prompt=ui["qa_mic_stop"], format="wav", use_container_width=True, key="mic_rec")
+                # Handle the audio control directly next to the input
+                st.write("<div style='margin-top: 2px;'></div>", unsafe_allow_html=True)
+                audio_data = mic_recorder(start_prompt=f"🎤 {ui['qa_mic_start']}", stop_prompt=f"⏹ {ui['qa_mic_stop']}", format="wav", use_container_width=True, key="mic_rec")
+            
+            st.markdown("</div>", unsafe_allow_html=True)
         
         final_question = question.strip()
         is_audio = False
@@ -345,6 +346,11 @@ if st.session_state.current_mode == "QA":
                         
             if final_question:
                 with st.spinner(ui["msg_thinking"]):
+                    # Initialize default values to avoid NameErrors if FAISS fails
+                    best_matches = []
+                    best_match = None
+                    other_kcc = []
+                    
                     # 1. FAISS Search
                     try:
                         raw_results = retrieve(final_question, top_k=5)
@@ -354,8 +360,11 @@ if st.session_state.current_mode == "QA":
                         
                         # Related searches can be the next best things regardless of strict threshold
                         other_kcc = raw_results[1:4] if raw_results and len(raw_results) > 1 else []
-                    except Exception:
+                    except Exception as e:
+                        # Log error internally and fall back to pure AI
+                        st.warning("⚠️ Local Database Search unavailable. Falling back to AI.")
                         best_match = None
+                        best_matches = []
                         other_kcc = []
                     
                     # 2. AI Gen if enabled
