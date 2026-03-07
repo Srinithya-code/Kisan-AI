@@ -66,8 +66,6 @@ def build_prompt(question: str, retrieved_results: List[Dict[str, Any]], target_
     if target_language.lower() != "english":
         base_prompt += f"\n\nCRITICAL INSTRUCTION: You MUST translate and provide your final response entirely in {target_language}."
         
-    base_prompt += "\n\nCRITICAL INSTRUCTION: At the very end of your response, you MUST add a new line starting exactly with 'AUDIO_SUMMARY: ' followed by a single, very concise sentence summarizing the answer in the target language."
-        
     return base_prompt
 
 # ─── Translation ──────────────────────────────────────────────────────────────
@@ -166,13 +164,9 @@ def generate_ai_answer(
         if not answer:
             return "No answer generated. Please try again.", "No answer generated."
             
-        audio_summary = ""
-        if "AUDIO_SUMMARY:" in answer:
-            parts = answer.split("AUDIO_SUMMARY:")
-            answer = parts[0].strip()
-            audio_summary = parts[1].strip()
-        else:
-            audio_summary = answer.split('.')[0] + '.' if '.' in answer else answer
+        # AI Answer generated successfully
+        # Use the same exact answer for the voice-over audio
+        audio_summary = answer
             
         return answer, audio_summary
 

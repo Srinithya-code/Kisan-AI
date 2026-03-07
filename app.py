@@ -319,7 +319,9 @@ if st.session_state.current_mode == "QA":
             
             col_q, col_mic = st.columns([4, 1])
             with col_q:
-                question = st.text_input("Question", placeholder=ui["qa_placeholder"], label_visibility="collapsed")
+                # Pre-fill text box if we just recorded audio
+                default_q = st.session_state.pop("pasted_audio_text", "")
+                question = st.text_input("Question", value=default_q, placeholder=ui["qa_placeholder"], label_visibility="collapsed")
                 st.write("<br>", unsafe_allow_html=True)
                 submit_btn = st.form_submit_button(ui["qa_btn"], use_container_width=True, type="primary")
             with col_mic:
@@ -334,16 +336,23 @@ if st.session_state.current_mode == "QA":
         if audio_data and "bytes" in audio_data:
             is_audio = True
 
-        if submit_btn or is_audio:
-            if is_audio:
-                with st.spinner(ui["msg_transcribing"]):
-                    transcription = transcribe_audio(("audio.wav", audio_data["bytes"]))
-                    if not transcription.lower().startswith("error"):
-                        final_question = transcription
-                    else:
-                        st.error(transcription)
-                        final_question = ""
+        # Process audio to populate the input box (do not auto-submit)
+        if is_audio:
+            with st.spinner(ui["msg_transcribing"]):
+                transcription = transcribe_audio(("audio.wav", audio_data["bytes"]))
+                if not transcription.lower().startswith("error"):
+                    # Translate the transcription to the target language immediately if needed
+                    target_lang = st.session_state.target_language
+                    if target_lang.lower() != "english":
+                        transcription = translate_text(transcription, target_lang)
                         
+                    # Push it to the session state so it renders in the text box next re-run
+                    st.session_state.pasted_audio_text = transcription
+                else:
+                    st.error(transcription)
+            st.rerun()
+
+        if submit_btn:
             if final_question:
                 with st.spinner(ui["msg_thinking"]):
                     # Initialize default values to avoid NameErrors if FAISS fails
