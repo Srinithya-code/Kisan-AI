@@ -319,9 +319,7 @@ if st.session_state.current_mode == "QA":
             
             col_q, col_mic = st.columns([4, 1])
             with col_q:
-                # Pre-fill text box if we just recorded audio
-                default_q = st.session_state.pop("pasted_audio_text", "")
-                question = st.text_input("Question", value=default_q, placeholder=ui["qa_placeholder"], label_visibility="collapsed")
+                question = st.text_input("Question", placeholder=ui["qa_placeholder"], label_visibility="collapsed")
                 st.write("<br>", unsafe_allow_html=True)
                 submit_btn = st.form_submit_button(ui["qa_btn"], use_container_width=True, type="primary")
             with col_mic:
@@ -332,20 +330,24 @@ if st.session_state.current_mode == "QA":
             st.markdown("</div>", unsafe_allow_html=True)
         
         final_question = question.strip()
-        is_audio = False
-        if audio_data and "bytes" in audio_data:
-            is_audio = True
+        # Track last audio ID to avoid re-processing the same recording on re-run
+        if 'last_audio_id' not in st.session_state:
+            st.session_state.last_audio_id = None
+            
+        is_new_audio = (
+            audio_data 
+            and "bytes" in audio_data 
+            and audio_data.get("id") != st.session_state.last_audio_id
+        )
 
-        # If audio is recorded, auto-submit. If button is clicked, submit text.
-        if is_audio or submit_btn:
-            if is_audio:
+        # If fresh audio is recorded, auto-submit. If button clicked, submit text.
+        if is_new_audio or submit_btn:
+            if is_new_audio:
+                # Mark this audio as processed to prevent re-firing
+                st.session_state.last_audio_id = audio_data.get("id")
                 with st.spinner(ui["msg_transcribing"]):
                     transcription = transcribe_audio(("audio.wav", audio_data["bytes"]))
                     if not transcription.lower().startswith("error"):
-                        # Translate the transcription to the target language immediately if needed
-                        target_lang = st.session_state.target_language
-                        if target_lang.lower() != "english":
-                            transcription = translate_text(transcription, target_lang)
                         final_question = transcription
                     else:
                         st.error(transcription)
@@ -472,10 +474,11 @@ elif st.session_state.current_mode == "HISTORY":
             with aud_col:
                 with st.spinner(ui["ai_gen_audio"].replace("{lang}", current_chat.get('lang', 'English'))):
                     try:
-                        # Use the 1-sentence precise summary to avoid lag
-                        short_text = current_chat.get('audio_summary', current_chat['ai'])
-                        if not short_text: short_text = current_chat['ai']
-                        tts = gTTS(text=short_text, lang=target_code, slow=False)
+                        # Use the AI answer for TTS (cap at 1000 chars to keep gTTS fast)
+                        tts_text = current_chat['ai']
+                        if len(tts_text) > 1000:
+                            tts_text = tts_text[:1000].rsplit(' ', 1)[0]  # cut at word boundary
+                        tts = gTTS(text=tts_text, lang=target_code, slow=False)
                         fp = io.BytesIO()
                         tts.write_to_fp(fp)
                         fp.seek(0)

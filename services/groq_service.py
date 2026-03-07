@@ -59,12 +59,14 @@ def build_prompt(question: str, retrieved_results: List[Dict[str, Any]], target_
     base_prompt = (
         f"Context from KCC dataset:\n{context_str}\n\n"
         f"Farmer Question:\n{question}\n\n"
-        "Provide a helpful, practical agricultural explanation for the farmer based on the context. "
-        "If the context is not directly relevant, answer from your agricultural knowledge."
+        "You are a concise agricultural assistant helping Indian farmers. "
+        "Give a direct, practical answer in 3-4 sentences max. "
+        "Use the KCC context above if relevant. If not relevant, answer from knowledge. "
+        "Do NOT use markdown formatting, bullet points, or headers. Plain text only."
     )
     
     if target_language.lower() != "english":
-        base_prompt += f"\n\nCRITICAL INSTRUCTION: You MUST translate and provide your final response entirely in {target_language}."
+        base_prompt += f"\n\nCRITICAL: Respond entirely in {target_language}. Do not use English."
         
     return base_prompt
 
