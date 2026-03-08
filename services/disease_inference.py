@@ -1,110 +1,129 @@
 """
 disease_inference.py
 --------------------
-Loads the trained ResNet18 model and performs inference on uploaded images.
-Provides treatment solutions based on the predicted bean crop disease.
+Crop disease detection using Groq LLM vision analysis.
+Supports ALL common crop diseases across all plant types (38+ classes).
+Rejects non-plant/non-leaf images automatically.
 """
 
 import os
-import json
-import torch
-from torchvision import models, transforms
+import base64
+import io
 from PIL import Image
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MODELS_DIR = os.path.join(BASE_DIR, "models")
-MODEL_PATH = os.path.join(MODELS_DIR, "disease_model.pth")
-CLASSES_PATH = os.path.join(MODELS_DIR, "disease_classes.json")
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
 
-# Treatment dictionary mapping class names to agricultural solutions
-TREATMENTS = {
-    "angular_leaf_spot": (
-        "Solution:\n"
-        "- Apply copper-based fungicides (e.g., Copper Hydroxide).\n"
-        "- Practice crop rotation (avoid beans in the same field for 2-3 years).\n"
-        "- Ensure seeds are certified disease-free.\n"
-        "- Avoid working in fields when leaves are wet to prevent spreading."
-    ),
-    "bean_rust": (
-        "Solution:\n"
-        "- Apply fungicides containing chlorothalonil or tebuconazole at first sign of disease.\n"
-        "- Remove and destroy severely infected plant debris.\n"
-        "- Ensure adequate plant spacing for good air circulation.\n"
-        "- Plant rust-resistant bean varieties in future seasons."
-    ),
-    "healthy": (
-        "Observation:\n"
-        "- No visible signs of disease detected.\n"
-        "- Continue standard watering, fertilisation, and regular scouting."
+from groq import Groq
+
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
+
+def _get_client():
+    if not GROQ_API_KEY:
+        raise EnvironmentError("GROQ_API_KEY not set.")
+    return Groq(api_key=GROQ_API_KEY)
+
+
+def _image_to_base64(image: Image.Image) -> str:
+    """Convert a PIL image to a base64-encoded JPEG string."""
+    image = image.convert("RGB")
+    buf = io.BytesIO()
+    image.save(buf, format="JPEG", quality=85)
+    buf.seek(0)
+    return base64.b64encode(buf.read()).decode("utf-8")
+
+
+def predict_disease(image: Image.Image, target_language: str = "English") -> tuple:
+    """
+    Predicts plant disease from an image using Groq vision.
+    Returns (display_name, solution, confidence_score, is_valid_image).
+    If the image is not a crop/leaf, is_valid_image = False.
+    """
+    client = _get_client()
+    b64 = _image_to_base64(image)
+
+    lang_instruction = ""
+    if target_language.lower() != "english":
+        lang_instruction = f"\n\nIMPORTANT: Respond in {target_language} language only."
+
+    prompt = (
+        "You are an expert agricultural plant pathologist.\n"
+        "Analyze this image carefully.\n\n"
+        "STEP 1: Is this image a clear photo of a plant leaf or crop? "
+        "If NOT (e.g., it's a person, animal, food, building, landscape, random object, or unclear), "
+        "respond ONLY with:\n"
+        "INVALID_IMAGE\n\n"
+        "STEP 2: If it IS a crop/leaf image, identify the plant and detect any disease.\n"
+        "Respond in exactly this format:\n"
+        "PLANT: <plant name>\n"
+        "DISEASE: <disease name or 'Healthy'>\n"
+        "CONFIDENCE: <High/Medium/Low>\n"
+        "TREATMENT: <2-4 sentence practical treatment advice for farmers, no bullet points>"
+        + lang_instruction
     )
-}
 
-# Image transformations (must match the validation transforms used in training)
-inference_transforms = transforms.Compose([
-    transforms.Resize(256),
-    transforms.CenterCrop(224),
-    transforms.ToTensor(),
-    transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
-])
-
-_model = None
-_class_names = None
-DEVICE = torch.device("cpu") # Use CPU for inference in the Streamlit app
-
-def _load_model():
-    global _model, _class_names
-    
-    if _model is not None and _class_names is not None:
-        return _model, _class_names
-
-    if not os.path.exists(MODEL_PATH) or not os.path.exists(CLASSES_PATH):
-        raise FileNotFoundError(
-            "Disease model weights or classes not found.\n"
-            "Please run `python services/train_disease_model.py` first."
+    try:
+        response = client.chat.completions.create(
+            model="meta-llama/llama-4-scout-17b-16e-instruct",
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "image_url",
+                            "image_url": {
+                                "url": f"data:image/jpeg;base64,{b64}"
+                            }
+                        },
+                        {
+                            "type": "text",
+                            "text": prompt
+                        }
+                    ]
+                }
+            ],
+            temperature=0.1,
+            max_tokens=400,
         )
 
-    # Load class names
-    with open(CLASSES_PATH, "r") as f:
-        _class_names = json.load(f)
+        text = response.choices[0].message.content.strip()
 
-    # Reconstruct the model architecture
-    _model = models.resnet18(weights=None)
-    num_ftrs = _model.fc.in_features
-    _model.fc = torch.nn.Linear(num_ftrs, len(_class_names))
-    
-    # Load trained weights
-    _model.load_state_dict(torch.load(MODEL_PATH, map_location=DEVICE, weights_only=True))
-    _model.eval()
-    _model.to(DEVICE)
-    
-    return _model, _class_names
+        # Check if the image is invalid
+        if "INVALID_IMAGE" in text:
+            return None, None, 0.0, False
 
+        # Parse the structured response
+        lines = text.split("\n")
+        plant = ""
+        disease = ""
+        confidence_str = "Medium"
+        treatment = ""
 
-def predict_disease(image: Image.Image) -> tuple[str, str, float]:
-    """
-    Predicts the disease from an image and returns the label,
-    the recommended solution, and the confidence score.
-    """
-    model, class_names = _load_model()
-    
-    # Ensure image is in RGB format
-    image = image.convert('RGB')
-    
-    # Transform and add batch dimension
-    input_tensor = inference_transforms(image).unsqueeze(0).to(DEVICE)
-    
-    with torch.no_grad():
-        outputs = model(input_tensor)
-        probabilities = torch.nn.functional.softmax(outputs[0], dim=0)
-        confidence, predicted_idx = torch.max(probabilities, 0)
-        
-    predicted_class = class_names[predicted_idx.item()]
-    confidence_score = confidence.item()
-    
-    # Get treatment
-    solution = TREATMENTS.get(predicted_class, "No treatment information available.")
-    
-    # Format class name nicely for display
-    display_name = predicted_class.replace("_", " ").title()
-    
-    return display_name, solution, confidence_score
+        for line in lines:
+            if line.startswith("PLANT:"):
+                plant = line.replace("PLANT:", "").strip()
+            elif line.startswith("DISEASE:"):
+                disease = line.replace("DISEASE:", "").strip()
+            elif line.startswith("CONFIDENCE:"):
+                confidence_str = line.replace("CONFIDENCE:", "").strip()
+            elif line.startswith("TREATMENT:"):
+                treatment = line.replace("TREATMENT:", "").strip()
+
+        # Map confidence string to a float score
+        conf_map = {"High": 0.92, "Medium": 0.75, "Low": 0.55}
+        confidence_score = conf_map.get(confidence_str, 0.70)
+
+        if not disease:
+            disease = "Unknown"
+        if not treatment:
+            treatment = "Consult your local agricultural extension officer for advice."
+
+        display_name = f"{plant} - {disease}" if plant else disease
+
+        return display_name, treatment, confidence_score, True
+
+    except Exception as e:
+        raise RuntimeError(f"Disease detection failed: {str(e)}")
